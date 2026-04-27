@@ -1,0 +1,599 @@
+import {
+  updateURLs,
+  shouldOrPromptUpdateURLs,
+  generateFrontendURL,
+  generateApplicationURLs,
+  FrontendURLOptions,
+} from './urls.js'
+import {
+  DEFAULT_CONFIG,
+  testApp,
+  testAppWithConfig,
+  testDeveloperPlatformClient,
+} from '../../models/app/app.test-data.js'
+import {UpdateURLsVariables} from '../../api/graphql/update_urls.js'
+import {setCachedAppInfo} from '../local-storage.js'
+import {AppLinkedInterface} from '../../models/app/app.js'
+import {TomlFile} from '@shopify/cli-kit/node/toml/toml-file'
+import {beforeEach, describe, expect, vi, test} from 'vitest'
+import {AbortError} from '@shopify/cli-kit/node/error'
+import {getAvailableTCPPort} from '@shopify/cli-kit/node/tcp'
+import {codespacePortForwardingDomain, codespaceURL, gitpodURL, isUnitTest} from '@shopify/cli-kit/node/context/local'
+import {renderConfirmationPrompt, renderSelectPrompt} from '@shopify/cli-kit/node/ui'
+import {terminalSupportsPrompting} from '@shopify/cli-kit/node/system'
+
+vi.mock('../local-storage.js')
+const mockTomlFilePatch = vi.fn()
+vi.mock('@shopify/cli-kit/node/tcp')
+vi.mock('@shopify/cli-kit/node/context/local')
+vi.mock('@shopify/cli-kit/node/plugins')
+vi.mock('@shopify/cli-kit/node/ui')
+vi.mock('@shopify/cli-kit/node/system')
+
+beforeEach(() => {
+  vi.mocked(getAvailableTCPPort).mockResolvedValue(3042)
+  vi.mocked(isUnitTest).mockReturnValue(true)
+  vi.mocked(terminalSupportsPrompting).mockReturnValue(true)
+  vi.spyOn(TomlFile, 'read').mockResolvedValue({
+    patch: mockTomlFilePatch,
+    content: {},
+    path: '',
+  } as unknown as TomlFile)
+})
+
+const defaultOptions: FrontendURLOptions = {
+  noTunnelUseLocalhost: false,
+  tunnelUrl: undefined,
+  tunnelClient: {
+    getTunnelStatus: () => ({status: 'starting'}),
+    stopTunnel: () => {},
+    provider: 'cloudflare',
+    port: 1111,
+  },
+}
+
+describe('updateURLs', () => {
+  test('sends a request to update the URLs', async () => {
+    // Given
+    const urls = {
+      applicationUrl: 'https://example.com',
+      redirectUrlWhitelist: [
+        'https://example.com/auth/callback',
+        'https://example.com/auth/shopify/callback',
+        'https://example.com/api/auth/callback',
+      ],
+    }
+    const expectedVariables = {
+      apiKey: 'apiKey',
+      ...urls,
+    }
+    const developerPlatformClient = testDeveloperPlatformClient()
+
+    // When
+    await updateURLs(urls, 'apiKey', developerPlatformClient)
+
+    // Then
+    expect(developerPlatformClient.updateURLs).toHaveBeenCalledWith(expectedVariables)
+  })
+
+  test('when config as code is enabled, the configuration is updated as well', async () => {
+    // Given
+    const appWithConfig = testAppWithConfig()
+    const apiKey = appWithConfig.configuration.client_id
+    const urls = {
+      applicationUrl: 'https://example.com',
+      redirectUrlWhitelist: [
+        'https://example.com/auth/callback',
+        'https://example.com/auth/shopify/callback',
+        'https://example.com/api/auth/callback',
+      ],
+    }
+
+    // When
+    await updateURLs(urls, apiKey, testDeveloperPlatformClient(), appWithConfig)
+
+    // Then
+    expect(mockTomlFilePatch).toHaveBeenCalledWith({
+      application_url: 'https://example.com',
+      auth: {
+        redirect_urls: [
+          'https://example.com/auth/callback',
+          'https://example.com/auth/shopify/callback',
+          'https://example.com/api/auth/callback',
+        ],
+      },
+    })
+  })
+
+  test('throws an error if requests has a user error', async () => {
+    // Given
+    const developerPlatformClient = testDeveloperPlatformClient({
+      updateURLs: (_input: UpdateURLsVariables) =>
+        Promise.resolve({appUpdate: {userErrors: [{field: [], message: 'Boom!'}]}}),
+    })
+    // vi.mocked(partnersRequest).mockResolvedValueOnce({appUpdate: {userErrors: [{message: 'Boom!'}]}})
+    const urls = {
+      applicationUrl: 'https://example.com',
+      redirectUrlWhitelist: [],
+    }
+
+    // When
+    const got = updateURLs(urls, 'apiKey', developerPlatformClient)
+
+    // Then
+    await expect(got).rejects.toThrow(new AbortError(`Boom!`))
+  })
+
+  test('includes app proxy fields if passed in', async () => {
+    // Given
+    const urls = {
+      applicationUrl: 'https://example.com',
+      redirectUrlWhitelist: [
+        'https://example.com/auth/callback',
+        'https://example.com/auth/shopify/callback',
+        'https://example.com/api/auth/callback',
+      ],
+      appProxy: {
+        proxyUrl: 'https://example.com',
+        proxySubPath: 'subpath',
+        proxySubPathPrefix: 'prefix',
+      },
+    }
+    const developerPlatformClient = testDeveloperPlatformClient()
+    const expectedVariables = {
+      apiKey: 'apiKey',
+      ...urls,
+    }
+
+    // When
+    await updateURLs(urls, 'apiKey', developerPlatformClient)
+
+    // Then
+    expect(developerPlatformClient.updateURLs).toHaveBeenCalledWith(expectedVariables)
+  })
+
+  test('also updates app proxy url when config as code is enabled', async () => {
+    // Given
+    const appWithConfig = testAppWithConfig()
+    const apiKey = appWithConfig.configuration.client_id
+
+    const urls = {
+      applicationUrl: 'https://example.com',
+      redirectUrlWhitelist: [
+        'https://example.com/auth/callback',
+        'https://example.com/auth/shopify/callback',
+        'https://example.com/api/auth/callback',
+      ],
+      appProxy: {
+        proxyUrl: 'https://example.com',
+        proxySubPath: 'subpath',
+        proxySubPathPrefix: 'prefix',
+      },
+    }
+
+    // When
+    await updateURLs(urls, apiKey, testDeveloperPlatformClient(), appWithConfig)
+
+    // Then
+    expect(mockTomlFilePatch).toHaveBeenCalledWith({
+      application_url: 'https://example.com',
+      auth: {
+        redirect_urls: [
+          'https://example.com/auth/callback',
+          'https://example.com/auth/shopify/callback',
+          'https://example.com/api/auth/callback',
+        ],
+      },
+      app_proxy: {
+        url: 'https://example.com',
+        subpath: 'subpath',
+        prefix: 'prefix',
+      },
+    })
+  })
+})
+
+describe('shouldOrPromptUpdateURLs', () => {
+  const currentURLs = {
+    applicationUrl: 'https://example.com/home',
+    redirectUrlWhitelist: ['https://example.com/auth/callback'],
+  }
+
+  test('returns true if the app is new', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      newApp: true,
+      apiKey: 'api-key',
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+
+    // When
+    const got = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(got).toEqual(true)
+  })
+
+  test('returns true if the cached value is true (always)', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      cachedUpdateURLs: true,
+      apiKey: 'api-key',
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+
+    // When
+    const got = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(got).toEqual(true)
+  })
+
+  test('returns false if the cached value is false (never)', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      cachedUpdateURLs: false,
+      apiKey: 'api-key',
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+
+    // When
+    const got = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(got).toEqual(false)
+  })
+
+  test('returns true when the user selects yes', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      apiKey: 'api-key',
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+    vi.mocked(renderConfirmationPrompt).mockResolvedValue(true)
+
+    // When
+    const got = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(got).toEqual(true)
+  })
+
+  test('returns false when the user selects no', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      apiKey: 'api-key',
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+    vi.mocked(renderConfirmationPrompt).mockResolvedValue(false)
+
+    // When
+    const got = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(got).toEqual(false)
+  })
+
+  test('saves the response for the next time', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      apiKey: 'api-key',
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+    vi.mocked(renderConfirmationPrompt).mockResolvedValue(true)
+
+    // When
+    await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(setCachedAppInfo).toHaveBeenNthCalledWith(1, {
+      directory: '/path',
+      updateURLs: true,
+    })
+  })
+
+  test('does not update config file or cache if current config client does not match remote', async () => {
+    // Given
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      apiKey: 'api-key',
+      localApp: testApp({configuration: {...DEFAULT_CONFIG, client_id: 'different'}}) as AppLinkedInterface,
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+    vi.mocked(renderConfirmationPrompt).mockResolvedValue(true)
+
+    // When
+    const result = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(result).toBe(true)
+    expect(setCachedAppInfo).not.toHaveBeenCalled()
+    expect(mockTomlFilePatch).not.toHaveBeenCalled()
+  })
+
+  test('updates the config file if current config client matches remote', async () => {
+    // Given
+    const localApp = testApp({configuration: {...DEFAULT_CONFIG, client_id: 'api-key'}})
+    const options = {
+      currentURLs,
+      appDirectory: '/path',
+      apiKey: 'api-key',
+      localApp: localApp as AppLinkedInterface,
+      developerPlatformClient: testDeveloperPlatformClient(),
+      newURLs: {
+        applicationUrl: 'https://example.com/home',
+        redirectUrlWhitelist: ['https://example.com/auth/callback'],
+      },
+    }
+    vi.mocked(renderConfirmationPrompt).mockResolvedValue(true)
+
+    // When
+    const result = await shouldOrPromptUpdateURLs(options)
+
+    // Then
+    expect(result).toBe(true)
+    expect(setCachedAppInfo).not.toHaveBeenCalled()
+    expect(mockTomlFilePatch).toHaveBeenCalledWith({build: {automatically_update_urls_on_dev: true}})
+  })
+})
+
+describe('generateFrontendURL', () => {
+  beforeEach(() => {
+    vi.mocked(renderSelectPrompt).mockResolvedValue('yes')
+  })
+
+  test('returns tunnelUrl when there is a tunnelUrl ignoring the tunnel provider', async () => {
+    // Given
+
+    const options = {...defaultOptions, tunnelUrl: 'https://my-tunnel-provider.io:4242'}
+
+    // When
+    const got = await generateFrontendURL(options)
+
+    // Then
+    expect(got).toEqual({frontendUrl: 'https://my-tunnel-provider.io', frontendPort: 4242, usingLocalhost: false})
+  })
+
+  test('returns tunnelUrl when there is a tunnelUrl ignoring all other true values', async () => {
+    // Given
+    const options = {
+      ...defaultOptions,
+      app: testApp(),
+      tunnelUrl: 'https://my-tunnel-provider.io:4242',
+    }
+
+    // When
+    const got = await generateFrontendURL(options)
+
+    // Then
+    expect(got).toEqual({frontendUrl: 'https://my-tunnel-provider.io', frontendPort: 4242, usingLocalhost: false})
+  })
+
+  test('generates a tunnel url with cloudflare when there is no tunnelUrl and use cloudflare is true', async () => {
+    // Given
+    const options: FrontendURLOptions = {
+      ...defaultOptions,
+      tunnelClient: {
+        getTunnelStatus: () => ({status: 'connected', url: 'https://fake-url.cloudflare.io'}),
+        port: 3042,
+        stopTunnel: () => {},
+        provider: 'cloudflare',
+      },
+    }
+
+    // When
+    const got = await generateFrontendURL(options)
+
+    // Then
+    expect(got).toEqual({frontendUrl: 'https://fake-url.cloudflare.io', frontendPort: 3042, usingLocalhost: false})
+  })
+
+  test('returns localhost if noTunnelUseLocalhost is true', async () => {
+    // Given
+    const options: FrontendURLOptions = {noTunnelUseLocalhost: true, port: 1234}
+
+    // When
+    const got = await generateFrontendURL(options)
+
+    // Then
+    expect(got).toEqual({frontendUrl: 'https://localhost', frontendPort: 1234, usingLocalhost: true})
+    expect(renderSelectPrompt).not.toBeCalled()
+  })
+
+  test('raises error if tunnelUrl does not include port', async () => {
+    // Given
+    const options = {...defaultOptions, tunnelUrl: 'https://my-tunnel-provider.io'}
+
+    // When
+    const got = generateFrontendURL(options)
+
+    // Then
+    await expect(got).rejects.toThrow(/Invalid tunnel URL/)
+  })
+
+  test('Returns a gitpod url if we are in a gitpod environment', async () => {
+    // Given
+    vi.mocked(gitpodURL).mockReturnValue('https://gitpod.url.fqdn.com')
+
+    // When
+    const got = await generateFrontendURL(defaultOptions)
+
+    // Then
+    expect(got).toEqual({frontendUrl: 'https://4040-gitpod.url.fqdn.com', frontendPort: 4040, usingLocalhost: false})
+    expect(setCachedAppInfo).not.toBeCalled()
+    expect(renderSelectPrompt).not.toBeCalled()
+  })
+
+  test('Returns a codespace url if we are in a codespace environment', async () => {
+    // Given
+    vi.mocked(codespaceURL).mockReturnValue('codespace.url.fqdn.com')
+    vi.mocked(codespacePortForwardingDomain).mockReturnValue('app.github.dev')
+
+    // When
+    const got = await generateFrontendURL(defaultOptions)
+
+    // Then
+    expect(got).toEqual({
+      frontendUrl: 'https://codespace.url.fqdn.com-4040.app.github.dev',
+      frontendPort: 4040,
+      usingLocalhost: false,
+    })
+    expect(setCachedAppInfo).not.toBeCalled()
+    expect(renderSelectPrompt).not.toBeCalled()
+  })
+})
+
+describe('generatePartnersURLs', () => {
+  test('Returns the default values without an override', () => {
+    const applicationUrl = 'http://my-base-url'
+
+    const got = generateApplicationURLs(applicationUrl)
+
+    expect(got).toMatchObject({
+      applicationUrl,
+      redirectUrlWhitelist: [
+        `${applicationUrl}/auth/callback`,
+        `${applicationUrl}/auth/shopify/callback`,
+        `${applicationUrl}/api/auth/callback`,
+      ],
+    })
+  })
+
+  test('Returns just the override value when set as a string', () => {
+    const applicationUrl = 'http://my-base-url'
+    const overridePath = '/my/custom/path'
+
+    const got = generateApplicationURLs(applicationUrl, overridePath)
+
+    expect(got).toMatchObject({
+      applicationUrl,
+      redirectUrlWhitelist: [`${applicationUrl}${overridePath}`],
+    })
+  })
+
+  test('Returns just the override values when set as an array', () => {
+    const applicationUrl = 'http://my-base-url'
+    const overridePath = ['/my/custom/path1', '/my/custom/path2']
+
+    const got = generateApplicationURLs(applicationUrl, overridePath)
+
+    expect(got).toMatchObject({
+      applicationUrl,
+      redirectUrlWhitelist: [`${applicationUrl}${overridePath[0]}`, `${applicationUrl}${overridePath[1]}`],
+    })
+  })
+
+  test('Returns app proxy section when receiving proxy fields', () => {
+    const applicationUrl = 'http://my-base-url'
+
+    const got = generateApplicationURLs(applicationUrl, [], {
+      url: applicationUrl,
+      subpath: 'subpath',
+      prefix: 'prefix',
+    })
+
+    expect(got).toMatchObject({
+      applicationUrl,
+      redirectUrlWhitelist: [
+        `${applicationUrl}/auth/callback`,
+        `${applicationUrl}/auth/shopify/callback`,
+        `${applicationUrl}/api/auth/callback`,
+      ],
+      appProxy: {
+        proxyUrl: applicationUrl,
+        proxySubPath: 'subpath',
+        proxySubPathPrefix: 'prefix',
+      },
+    })
+  })
+
+  test('Returns app proxy section changing only the host of the proxy url', () => {
+    const applicationUrl = 'http://my-base-url'
+    const proxyUrl = 'http://old-base-url/subpath'
+
+    const got = generateApplicationURLs(applicationUrl, [], {
+      url: proxyUrl,
+      subpath: 'subpath',
+      prefix: 'prefix',
+    })
+
+    expect(got).toMatchObject({
+      applicationUrl,
+      redirectUrlWhitelist: [
+        `${applicationUrl}/auth/callback`,
+        `${applicationUrl}/auth/shopify/callback`,
+        `${applicationUrl}/api/auth/callback`,
+      ],
+      appProxy: {
+        proxyUrl: 'http://my-base-url/subpath',
+        proxySubPath: 'subpath',
+        proxySubPathPrefix: 'prefix',
+      },
+    })
+  })
+
+  test('Returns app proxy section when receiving a relative proxy url', () => {
+    const applicationUrl = 'http://my-base-url'
+
+    const got = generateApplicationURLs(applicationUrl, [], {
+      url: '/subpath',
+      subpath: 'subpath',
+      prefix: 'prefix',
+    })
+
+    expect(got).toMatchObject({
+      applicationUrl,
+      redirectUrlWhitelist: [
+        `${applicationUrl}/auth/callback`,
+        `${applicationUrl}/auth/shopify/callback`,
+        `${applicationUrl}/api/auth/callback`,
+      ],
+      appProxy: {
+        proxyUrl: 'http://my-base-url/subpath',
+        proxySubPath: 'subpath',
+        proxySubPathPrefix: 'prefix',
+      },
+    })
+  })
+})

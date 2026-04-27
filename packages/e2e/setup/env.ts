@@ -1,0 +1,172 @@
+/* eslint-disable no-restricted-imports */
+import {test as base} from '@playwright/test'
+import * as path from 'path'
+import * as fs from 'fs'
+import {fileURLToPath} from 'url'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+
+export interface E2EEnv {
+  /** Dev store FQDN (e.g. cli-e2e-test.myshopify.com) */
+  storeFqdn: string
+  /** Dedicated e2e org ID for fresh-app tests (empty string if not set) */
+  orgId: string
+  /** Environment variables to pass to CLI processes */
+  processEnv: NodeJS.ProcessEnv
+  /** Temporary directory root for this worker */
+  tempDir: string
+  /** Playwright worker index (0-based) for debug logging */
+  workerIndex: number
+}
+
+/** Worker context for logging */
+interface LogCtx {
+  workerIndex: number
+}
+
+/**
+ * Create a tagged logger for a module.
+ * Usage: `const log = createLogger('browser')` → `[e2e][w0][browser] message`
+ */
+export function createLogger(tag: string) {
+  return {
+    log(ctx: LogCtx, msg: string): void {
+      if (process.env.DEBUG === '1') {
+        process.stdout.write(`[e2e][w${ctx.workerIndex}][${tag}] ${msg}\n`)
+      }
+    },
+    error(ctx: LogCtx, msg: string): void {
+      if (process.env.DEBUG === '1') {
+        process.stderr.write(`[e2e][w${ctx.workerIndex}][${tag}] ${msg}\n`)
+      }
+    },
+  }
+}
+
+/**
+ * Log a section header: `[e2e][w0] ----- Setup: store e2e-w0-123 -----`
+ */
+export function e2eSection(ctx: LogCtx, msg: string): void {
+  if (process.env.DEBUG === '1') {
+    process.stdout.write(`\n[e2e][w${ctx.workerIndex}] ----- ${msg} ----- \n`)
+  }
+}
+
+/**
+ * Log without worker context (for global setup before workers start).
+ */
+export function globalLog(tag: string, msg: string): void {
+  if (process.env.DEBUG === '1') {
+    process.stdout.write(`[e2e][${tag}] ${msg}\n`)
+  }
+}
+
+export const directories = {
+  root: path.resolve(__dirname, '../../..'),
+  packages: {
+    cli: path.resolve(__dirname, '../../../packages/cli'),
+    app: path.resolve(__dirname, '../../../packages/app'),
+    cliKit: path.resolve(__dirname, '../../../packages/cli-kit'),
+  },
+}
+
+export const executables = {
+  cli: path.resolve(__dirname, '../../../packages/cli/bin/run.js'),
+  createApp: path.resolve(__dirname, '../../../packages/create-app/bin/run.js'),
+}
+
+/**
+ * Creates an isolated temporary directory with XDG subdirectories and .npmrc.
+ * Returns the temp directory path and the env vars to pass to child processes.
+ */
+export function createIsolatedEnv(baseDir: string): {tempDir: string; xdgEnv: {[key: string]: string}} {
+  const tempDir = fs.mkdtempSync(path.join(baseDir, 'e2e-'))
+
+  const xdgDirs = {
+    XDG_DATA_HOME: path.join(tempDir, 'XDG_DATA_HOME'),
+    XDG_CONFIG_HOME: path.join(tempDir, 'XDG_CONFIG_HOME'),
+    XDG_STATE_HOME: path.join(tempDir, 'XDG_STATE_HOME'),
+    XDG_CACHE_HOME: path.join(tempDir, 'XDG_CACHE_HOME'),
+  }
+
+  for (const dir of Object.values(xdgDirs)) {
+    fs.mkdirSync(dir, {recursive: true})
+  }
+
+  // Write .npmrc to ensure package resolution works in CI
+  fs.writeFileSync(path.join(tempDir, '.npmrc'), '//registry.npmjs.org/')
+
+  return {tempDir, xdgEnv: xdgDirs}
+}
+
+/**
+ * Asserts that a required environment variable is set.
+ * Call this at the top of tests that need specific env vars.
+ */
+export function requireEnv(env: E2EEnv, ...keys: (keyof Pick<E2EEnv, 'storeFqdn' | 'orgId'>)[]): void {
+  for (const key of keys) {
+    if (!env[key]) {
+      const envVarNames: {[key: string]: string} = {
+        storeFqdn: 'E2E_STORE_FQDN',
+        orgId: 'E2E_ORG_ID',
+      }
+      throw new Error(`${envVarNames[key]} environment variable is required for this test`)
+    }
+  }
+}
+
+/**
+ * Worker-scoped fixture providing environment configuration.
+ * Env vars are optional — tests that need them should call requireEnv().
+ */
+export const envFixture = base.extend<{testSection: void}, {env: E2EEnv}>({
+  // Auto-log TEST section header for every test
+  testSection: [
+    async ({env}, use, testInfo) => {
+      e2eSection(env, `TEST: ${testInfo.title}`)
+      await use()
+    },
+    {auto: true},
+  ],
+  env: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use, workerInfo) => {
+      const storeFqdn = process.env.E2E_STORE_FQDN ?? ''
+      const orgId = process.env.E2E_ORG_ID ?? ''
+
+      const tmpBase = process.env.E2E_TEMP_DIR ?? path.join(directories.root, '.e2e-tmp')
+      fs.mkdirSync(tmpBase, {recursive: true})
+
+      const {tempDir, xdgEnv} = createIsolatedEnv(tmpBase)
+
+      const processEnv: NodeJS.ProcessEnv = {
+        ...process.env,
+        ...xdgEnv,
+        SHOPIFY_RUN_AS_USER: '0',
+        NODE_OPTIONS: '',
+        CI: '1',
+        SHOPIFY_CLI_1P_DEV: undefined,
+        SHOPIFY_FLAG_CLIENT_ID: undefined,
+      }
+
+      if (storeFqdn) {
+        processEnv.SHOPIFY_FLAG_STORE = storeFqdn
+      }
+
+      const env: E2EEnv = {
+        storeFqdn,
+        orgId,
+        processEnv,
+        tempDir,
+        workerIndex: workerInfo.parallelIndex,
+      }
+
+      await use(env)
+
+      // Cleanup
+      fs.rmSync(tempDir, {recursive: true, force: true})
+    },
+    {scope: 'worker'},
+  ],
+})

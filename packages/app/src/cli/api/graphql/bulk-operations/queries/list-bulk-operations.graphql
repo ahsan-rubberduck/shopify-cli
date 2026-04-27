@@ -1,0 +1,14 @@
+query ListBulkOperations($query: String, $first: Int!, $sortKey: BulkOperationsSortKeys!) {
+  bulkOperations(first: $first, query: $query, sortKey: $sortKey) {
+    nodes {
+      id
+      status
+      errorCode
+      objectCount
+      createdAt
+      completedAt
+      url
+      partialDataUrl
+    }
+  }
+}

@@ -1,0 +1,21 @@
+mutation CreateAppVersion($appId: ID!, $version: AppVersionInput!, $metadata: VersionMetadataInput) {
+  appVersionCreate(appId: $appId, version: $version, metadata: $metadata) {
+    version {
+      id
+      appModules {
+        ...ReleasedAppModule
+      }
+      metadata {
+        versionTag
+        message
+      }
+    }
+    userErrors {
+      field
+      message
+      category
+      code
+      on
+    }
+  }
+}

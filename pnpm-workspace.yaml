@@ -1,0 +1,20 @@
+packages:
+  - packages/*
+  - workspace
+autoInstallPeers: true
+linkWorkspacePackages: true
+onlyBuiltDependencies:
+  - '@parcel/watcher'
+  - esbuild
+  - msw
+  - node-pty
+  - nx
+  - protobufjs
+  - unrs-resolver
+  - yarn
+publicHoistPattern:
+  - '*vitest*'
+  - '*vite*'
+  - '*eslint*'
+  - '*prettier*'
+strictPeerDependencies: false

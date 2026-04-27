@@ -1,0 +1,45 @@
+{
+  "name": "@shopify/e2e",
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.11.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "nx run e2e:test",
+    "lint": "nx lint",
+    "lint:fix": "nx lint:fix",
+    "type-check": "nx type-check"
+  },
+  "eslintConfig": {
+    "extends": [
+      "../../.eslintrc.cjs"
+    ],
+    "ignorePatterns": [
+      "scripts/"
+    ],
+    "rules": {
+      "no-console": "off",
+      "import/extensions": [
+        "error",
+        "never",
+        {
+          "ignorePackages": true
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "@iarna/toml": "2.2.5",
+    "@playwright/test": "^1.50.0",
+    "@shopify/toml-patch": "0.3.0",
+    "@types/node": "18.19.70",
+    "dotenv": "16.4.7",
+    "execa": "^7.2.0",
+    "node-pty": "^1.0.0",
+    "strip-ansi": "^7.1.0",
+    "tsx": "^4.21.0"
+  },
+  "engines": {
+    "node": ">=20.10.0"
+  }
+}

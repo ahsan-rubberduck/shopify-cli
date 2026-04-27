@@ -1,0 +1,9 @@
+mutation CreateAssetURL($sourceExtension: SourceExtension!, $organizationId: ID!) {
+  appRequestSourceUploadUrl(sourceExtension: $sourceExtension, organizationId: $organizationId) {
+    sourceUploadUrl
+    userErrors {
+      field
+      message
+    }
+  }
+}

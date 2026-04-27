@@ -1,0 +1,103 @@
+import {appFlags} from '../../../flags.js'
+import metadata from '../../../metadata.js'
+import generate from '../../../services/generate.js'
+import {checkFolderIsValidApp} from '../../../models/app/loader.js'
+import AppLinkedCommand, {AppLinkedCommandOutput} from '../../../utilities/app-linked-command.js'
+import {linkedAppContext} from '../../../services/app-context.js'
+import {Flags} from '@oclif/core'
+import {globalFlags} from '@shopify/cli-kit/node/cli'
+import {renderWarning} from '@shopify/cli-kit/node/ui'
+
+export default class AppGenerateExtension extends AppLinkedCommand {
+  static summary = 'Generate a new app Extension.'
+
+  static descriptionWithMarkdown = `Generates a new [app extension](https://shopify.dev/docs/apps/build/app-extensions). For a list of app extensions that you can generate using this command, refer to [Supported extensions](https://shopify.dev/docs/apps/build/app-extensions/list-of-app-extensions).
+
+  Each new app extension is created in a folder under \`extensions/\`. To learn more about the extensions file structure, refer to [App structure](https://shopify.dev/docs/apps/build/cli-for-apps/app-structure) and the documentation for your extension.
+  `
+
+  static description = this.descriptionWithoutMarkdown()
+
+  static flags = {
+    ...globalFlags,
+    ...appFlags,
+    type: Flags.string({
+      char: 't',
+      hidden: false,
+      description: `Deprecated. Please use --template`,
+      env: 'SHOPIFY_FLAG_EXTENSION_TYPE',
+    }),
+    template: Flags.string({
+      char: 't',
+      hidden: false,
+      description: `Extension template`,
+      env: 'SHOPIFY_FLAG_EXTENSION_TEMPLATE',
+    }),
+    name: Flags.string({
+      char: 'n',
+      hidden: false,
+      description: 'name of your Extension',
+      env: 'SHOPIFY_FLAG_NAME',
+    }),
+    'clone-url': Flags.string({
+      hidden: true,
+      char: 'u',
+      description:
+        'The Git URL to clone the function extensions templates from. Defaults to: https://github.com/Shopify/function-examples',
+      env: 'SHOPIFY_FLAG_CLONE_URL',
+    }),
+    flavor: Flags.string({
+      hidden: false,
+      description: 'Choose a starting template for your extension, where applicable',
+      options: ['vanilla-js', 'react', 'typescript', 'typescript-react', 'wasm', 'rust'],
+      env: 'SHOPIFY_FLAG_FLAVOR',
+    }),
+  }
+
+  public static analyticsNameOverride(): string | undefined {
+    return 'app scaffold extension'
+  }
+
+  public async run(): Promise<AppLinkedCommandOutput> {
+    const {flags} = await this.parse(AppGenerateExtension)
+
+    await metadata.addPublicMetadata(() => ({
+      cmd_scaffold_required_auth: true,
+      cmd_scaffold_template_custom: flags['clone-url'] !== undefined,
+      cmd_scaffold_type_owner: '@shopify/app',
+    }))
+
+    if (flags.type) {
+      renderWarning({
+        headline: ['The flag --type has been deprecated in favor of --template.'],
+        body: ['Please use --template instead.'],
+      })
+      process.exit(2)
+    }
+
+    await checkFolderIsValidApp(flags.path)
+
+    const {app, project, specifications, remoteApp, developerPlatformClient} = await linkedAppContext({
+      directory: flags.path,
+      clientId: flags['client-id'],
+      forceRelink: flags.reset,
+      userProvidedConfigName: flags.config,
+    })
+
+    await generate({
+      directory: flags.path,
+      reset: flags.reset,
+      name: flags.name,
+      cloneUrl: flags['clone-url'],
+      template: flags.template,
+      flavor: flags.flavor,
+      app,
+      project,
+      specifications,
+      remoteApp,
+      developerPlatformClient,
+    })
+
+    return {app}
+  }
+}

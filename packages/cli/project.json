@@ -1,0 +1,74 @@
+{
+  "name": "cli",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "sourceRoot": "packages/cli/src",
+  "projectType": "library",
+  "implicitDependencies": ["app", "theme"],
+  "tags": ["scope:cli"],
+  "targets": {
+    "clean": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm rimraf dist/",
+        "cwd": "packages/cli"
+      }
+    },
+    "build": {
+      "executor": "nx:run-commands",
+      "outputs": ["{workspaceRoot}/dist"],
+      "inputs": ["{projectRoot}/src/**/*"],
+      "options": {
+        "command": "pnpm tsc -b ./tsconfig.build.json",
+        "cwd": "packages/cli"
+      }
+    },
+    "bundle": {
+      "executor": "nx:run-commands",
+      "dependsOn": [
+        "build",
+        "cli-kit:generate-version",
+        "app:build",
+        "theme:build"
+      ],
+      "options": {
+        "command": "node bin/bundle",
+        "cwd": "packages/cli"
+      }
+    },
+    "lint": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm eslint src 'bin/*.js'",
+        "cwd": "packages/cli"
+      }
+    },
+    "lint:fix": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm eslint src 'bin/*.js' --fix",
+        "cwd": "packages/cli"
+      }
+    },
+    "type-check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm tsc --noEmit",
+        "cwd": "packages/cli"
+      }
+    },
+    "refresh-manifests": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm oclif manifest",
+        "cwd": "packages/cli"
+      }
+    },
+    "refresh-readme": {
+      "executor": "nx:run-commands",
+      "options": {
+        "command": "pnpm oclif readme",
+        "cwd": "packages/cli"
+      }
+    }
+  }
+}

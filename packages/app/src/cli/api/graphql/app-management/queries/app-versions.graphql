@@ -1,0 +1,25 @@
+query AppVersions($appId: ID!) {
+  app(id: $appId) {
+    id
+    activeRelease {
+      id
+      version {
+        id
+      }
+    }
+    versions(first: 20) {
+      edges {
+        node {
+          id
+          createdAt
+          createdBy
+          metadata {
+            message
+              versionTag
+          }
+        }
+      }
+    }
+    versionsCount
+  }
+}
